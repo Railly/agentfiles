@@ -5,7 +5,7 @@ import {
 	realpathSync,
 	statSync,
 } from "fs";
-import { join, basename, extname, relative, sep } from "path";
+import { join, basename, extname, relative, resolve, sep } from "path";
 import { homedir } from "os";
 import { parseYaml } from "obsidian";
 import { createHash } from "crypto";
@@ -218,16 +218,17 @@ function scanPath(sp: SkillPath, toolId: string, namingMode: NamingMode = "auto"
 	}
 }
 
+const PROJECT_SKILL_DIRS: readonly { sub: string; type: SkillType; pattern: ScanPattern }[] = [
+	{ sub: ".claude/skills", type: "skill", pattern: "directory-with-skillmd" },
+	{ sub: ".claude/commands", type: "command", pattern: "flat-md" },
+	{ sub: ".claude/agents", type: "agent", pattern: "flat-md" },
+	{ sub: ".cursor/skills", type: "skill", pattern: "directory-with-skillmd" },
+	{ sub: ".codex/skills", type: "skill", pattern: "directory-with-skillmd" },
+];
+
 function scanProjectSkills(projectRoot: string, toolId: string): SkillItem[] {
 	const results: SkillItem[] = [];
-	const projectDirs: { sub: string; type: SkillType; pattern: ScanPattern }[] = [
-		{ sub: ".claude/skills", type: "skill", pattern: "directory-with-skillmd" },
-		{ sub: ".claude/commands", type: "command", pattern: "flat-md" },
-		{ sub: ".claude/agents", type: "agent", pattern: "flat-md" },
-		{ sub: ".cursor/skills", type: "skill", pattern: "directory-with-skillmd" },
-		{ sub: ".codex/skills", type: "skill", pattern: "directory-with-skillmd" },
-	];
-	for (const dir of projectDirs) {
+	for (const dir of PROJECT_SKILL_DIRS) {
 		const fullPath = join(projectRoot, dir.sub);
 		if (!existsSync(fullPath)) continue;
 		const sp: SkillPath = { baseDir: fullPath, type: dir.type, pattern: dir.pattern };
@@ -363,14 +364,37 @@ export function getInstalledTools(): string[] {
 	return TOOL_CONFIGS.filter((t) => t.isInstalled()).map((t) => t.id);
 }
 
+function getWatchPathKey(normalizedPath: string): string {
+	try {
+		return realpathSync(normalizedPath);
+	} catch { /* empty */
+		return normalizedPath;
+	}
+}
+
 export function getWatchPaths(settings?: ChopsSettings): string[] {
 	const paths: string[] = [];
+	const seen = new Set<string>();
+
+	function addWatchPath(dirPath: string): void {
+		if (!existsSync(dirPath)) return;
+		const normalized = resolve(dirPath);
+		const key = getWatchPathKey(normalized);
+		if (seen.has(key)) return;
+		seen.add(key);
+		paths.push(normalized);
+	}
+
 	for (const tool of TOOL_CONFIGS) {
 		if (!tool.isInstalled()) continue;
 		for (const sp of [...tool.paths, ...tool.agentPaths]) {
-			if (existsSync(sp.baseDir)) {
-				paths.push(sp.baseDir);
-			}
+			addWatchPath(sp.baseDir);
+		}
+	}
+	for (const projectPath of settings?.customScanPaths ?? []) {
+		if (!projectPath || !existsSync(projectPath)) continue;
+		for (const dir of PROJECT_SKILL_DIRS) {
+			addWatchPath(join(projectPath, dir.sub));
 		}
 	}
 	if (settings?.projectScanEnabled) {
@@ -380,9 +404,8 @@ export function getWatchPaths(settings?: ChopsSettings): string[] {
 			for (const entry of readdirSync(homeDir, { withFileTypes: true })) {
 				if ((!entry.isDirectory() && !entry.isSymbolicLink()) || SKIP_DIRS.has(entry.name)) continue;
 				const projectPath = join(homeDir, entry.name);
-				for (const dir of [".claude/skills", ".claude/commands", ".claude/agents", ".cursor/skills", ".codex/skills"]) {
-					const fullPath = join(projectPath, dir);
-					if (existsSync(fullPath)) paths.push(fullPath);
+				for (const dir of PROJECT_SKILL_DIRS) {
+					addWatchPath(join(projectPath, dir.sub));
 				}
 			}
 		} catch { /* permission errors */ }

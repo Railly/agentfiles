@@ -6,6 +6,7 @@ import { join } from "path";
 const requestedUrls: string[] = [];
 
 void mock.module("obsidian", () => ({
+	parseYaml: () => ({}),
 	requestUrl: async ({ url }: { url: string }) => {
 		requestedUrls.push(url);
 		if (url === "https://api.github.com/repos/owner/repo") {
