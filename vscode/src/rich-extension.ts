@@ -639,7 +639,7 @@ class PanelProvider implements vscode.WebviewViewProvider {
 			console.error(`[agentfiles] ${this._panel} error:`, err);
 			webviewView.webview.html = `<html><body><pre style="color:red">${String(err)}</pre></body></html>`;
 		}
-		webviewView.webview.onDidReceiveMessage((msg) => this._store.handleMessage(this._panel, msg));
+		webviewView.webview.onDidReceiveMessage((msg) => this._store.handleMessage(webviewView, msg));
 		webviewView.onDidChangeVisibility(() => { if (webviewView.visible) this._updateHtml(); });
 	}
 	private _updateHtml() {
@@ -666,7 +666,6 @@ class PanelProvider implements vscode.WebviewViewProvider {
 
 class AgentfilesStore {
 	private _panels = new Map<string, vscode.WebviewView>();
-	private _view?: vscode.WebviewView; // legacy compat
 	private _watchers: FSWatcher[] = [];
 	private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -734,12 +733,10 @@ class AgentfilesStore {
 
 	registerPanel(name: string, view: vscode.WebviewView): void {
 		this._panels.set(name, view);
-		this._view = view;
 	}
 
-	handleMessage(panel: string, msg: Record<string, unknown>): void {
-		this._view = this._panels.get(panel);
-		void this._handleMessage(msg);
+	handleMessage(view: vscode.WebviewView, msg: Record<string, unknown>): void {
+		void this._handleMessage(view, msg);
 	}
 
 	focusView(): void {
@@ -762,9 +759,9 @@ class AgentfilesStore {
 
 	// Legacy init removed — panels use PanelProvider now
 
-	private async _handleMessage(msg: Record<string, unknown>): Promise<void> {
-		if (!this._view) return;
-		const post = (data: unknown) => this._view?.webview.postMessage(data);
+	private async _handleMessage(view: vscode.WebviewView, msg: Record<string, unknown>): Promise<void> {
+		// The initiating view stays fixed even when another panel sends a message.
+		const post = (data: unknown) => view.webview.postMessage(data);
 
 		switch (msg.type) {
 			case "selectSkill": {
@@ -1124,7 +1121,7 @@ class AgentfilesStore {
 
 	private async _loadConversations(): Promise<void> {
 		this._convLoading = true;
-		this._view?.webview.postMessage({ type: "conversationsLoading" });
+		this._panels.get("sessions")?.webview.postMessage({ type: "conversationsLoading" });
 
 		this._tagData = loadTagData();
 		const raw = parseAllConversationsSync();
@@ -1162,7 +1159,8 @@ class AgentfilesStore {
 	}
 
 	private _sendSkillsUpdate(): void {
-		if (!this._view) return;
+		const view = this._panels.get("library");
+		if (!view) return;
 		const cfg = getConfig();
 		const projectsHomeDir = cfg.get<string>("projectsHomeDir") ?? "";
 		const filtered = filterSkills(
@@ -1173,7 +1171,7 @@ class AgentfilesStore {
 			this._deepSearchScope,
 			projectsHomeDir,
 		);
-		this._view.webview.postMessage({
+		view.webview.postMessage({
 			type: "updateSkills",
 			skills: filtered,
 			total: this._skills.size,
@@ -1185,7 +1183,8 @@ class AgentfilesStore {
 	}
 
 	private _sendConvsUpdate(): void {
-		if (!this._view) return;
+		const view = this._panels.get("sessions");
+		if (!view) return;
 		const filtered = filterConversations(
 			this._conversations,
 			this._convFilter,
@@ -1207,7 +1206,7 @@ class AgentfilesStore {
 			projectCounts.set(item.project, (projectCounts.get(item.project) || 0) + 1);
 		}
 
-		this._view.webview.postMessage({
+		view.webview.postMessage({
 			type: "updateConversations",
 			conversations: filtered,
 			total: this._conversations.length,
