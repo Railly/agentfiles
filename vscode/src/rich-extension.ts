@@ -661,7 +661,9 @@ class PanelProvider implements vscode.WebviewViewProvider {
 				break;
 		}
 	}
-	refresh() { this._updateHtml(); }
+	refresh() {
+		if (this._view?.visible) this._updateHtml();
+	}
 }
 
 class AgentfilesStore {
@@ -1011,8 +1013,7 @@ class AgentfilesStore {
 				const result = await removeSkillAsync(skill.name, vscode.workspace.workspaceFolders?.[0]?.uri.fsPath);
 				if (result.success) {
 					vscode.window.showInformationMessage(`Skill "${skill.name}" removed`);
-					this._skills.delete(id);
-					this._sendSkillsUpdate();
+					await this.refreshAll();
 				} else {
 					vscode.window.showErrorMessage(`Failed to remove skill: ${result.output}`);
 				}
@@ -1104,7 +1105,7 @@ class AgentfilesStore {
 		this._applyFavoritesToSkills();
 		this._skillkitData = loadSkillkitData();
 		await this._loadConversations();
-		this._updateHtml();
+		for (const provider of this._providers.values()) provider.refresh();
 	}
 
 	onSettingsChanged(): void {
@@ -1220,10 +1221,6 @@ class AgentfilesStore {
 			allTags: Object.fromEntries(allTagCounts),
 			projectCounts: Object.fromEntries(projectCounts),
 		});
-	}
-
-	private _updateHtml(): void {
-		// No-op: panels render themselves via PanelProvider
 	}
 
 	private _startWatcher(): void {
